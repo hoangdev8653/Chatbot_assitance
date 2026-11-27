@@ -9,6 +9,11 @@ export interface FBQuickReply {
   image_url?: string
 }
 
+interface FacebookTextMessage {
+  text: string
+  quick_replies?: FBQuickReply[]
+}
+
 /**
  * Sends a text message to a Facebook user via the Send API.
  * Logs the sent message to the `messages` table.
@@ -29,7 +34,7 @@ export async function sendTextMessage(
     throw new Error('[FB Send] FB_PAGE_ACCESS_TOKEN is not configured')
   }
 
-  const messageData: any = { text }
+  const messageData: FacebookTextMessage = { text }
   if (quickReplies && quickReplies.length > 0) {
     messageData.quick_replies = quickReplies
   }

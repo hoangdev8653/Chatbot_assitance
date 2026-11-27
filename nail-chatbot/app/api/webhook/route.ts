@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { after, NextRequest, NextResponse } from 'next/server'
 import { verifyFacebookSignature } from '@/lib/facebook/verify'
 import { processMessage, handleStaffMessage } from '@/lib/state-machine'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -45,9 +45,14 @@ export async function POST(request: NextRequest) {
     return new NextResponse('OK', { status: 200 })
   }
 
-  // Process entries in background (don't await — return 200 immediately)
-  processWebhookEntries(body.entry).catch((err) => {
-    console.error('[Webhook] Error processing entries:', err)
+  // `after` is the Next.js-supported way to extend the request lifetime after
+  // returning Facebook's acknowledgement, including on Vercel serverless.
+  after(async () => {
+    try {
+      await processWebhookEntries(body.entry)
+    } catch (err) {
+      console.error('[Webhook] Error processing entries:', err)
+    }
   })
 
   return new NextResponse('EVENT_RECEIVED', { status: 200 })

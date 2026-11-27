@@ -153,16 +153,10 @@ Bạn phải luôn phản hồi dưới dạng JSON có cấu trúc sau:
 
     // 5. Robust JSON Parsing
     const cleanJson = extractJsonString(rawOutput)
-    const parsed = JSON.parse(cleanJson) as AIResponse
-    
-    // Fallback structure validation
-    return {
-      reply: parsed.reply || 'Dạ tiệm đã nhận được thông tin rồi ạ. Bạn chờ một chút nhân viên sẽ rep ngay nhé! 😊',
-      booking_data: parsed.booking_data || {},
-      transfer_to_staff: !!parsed.transfer_to_staff
-    }
+    return validateAIResponse(JSON.parse(cleanJson))
   } catch (err) {
-    console.error('[AI Assistant] Error generating response:', err, 'Raw output:', rawOutput)
+    // Do not log model output because it may contain customer personal data.
+    console.error('[AI Assistant] Error generating response:', err)
     return {
       reply: 'Dạ tiệm đã ghi nhận tin nhắn của chị/anh. Nhân viên tiệm sẽ rep ngay nhé ạ! 🙏',
       booking_data: {},
@@ -182,4 +176,39 @@ function extractJsonString(str: string): string {
     return str.substring(jsonStart, jsonEnd + 1)
   }
   return str
+}
+
+function validateAIResponse(value: unknown): AIResponse {
+  const fallbackReply = 'Dạ tiệm đã nhận được thông tin. Nhân viên sẽ phản hồi sớm nhé!'
+  if (!value || typeof value !== 'object') {
+    return { reply: fallbackReply, booking_data: {}, transfer_to_staff: true }
+  }
+
+  const candidate = value as Record<string, unknown>
+  const data = candidate.booking_data && typeof candidate.booking_data === 'object'
+    ? candidate.booking_data as Record<string, unknown>
+    : {}
+  const asText = (key: string, maxLength: number, pattern?: RegExp) => {
+    const field = data[key]
+    if (typeof field !== 'string') return undefined
+    const clean = field.trim().slice(0, maxLength)
+    return !pattern || pattern.test(clean) ? clean : undefined
+  }
+
+  const reply = typeof candidate.reply === 'string'
+    ? candidate.reply.trim().slice(0, 1_000) || fallbackReply
+    : fallbackReply
+
+  return {
+    reply,
+    booking_data: {
+      service: asText('service', 100),
+      date: asText('date', 10, /^\d{4}-\d{2}-\d{2}$/),
+      time: asText('time', 5, /^\d{2}:\d{2}$/),
+      staff: asText('staff', 100),
+      name: asText('name', 100),
+      phone: asText('phone', 30, /^[+\d\s().-]+$/),
+    },
+    transfer_to_staff: candidate.transfer_to_staff === true,
+  }
 }
