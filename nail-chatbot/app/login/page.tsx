@@ -40,7 +40,7 @@ export default function LoginPage() {
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
-      background: 'radial-gradient(ellipse at 50% 0%, rgba(192,38,211,0.15) 0%, var(--surface-0) 60%)',
+      background: 'radial-gradient(ellipse at 50% 0%, rgba(128,128,128,0.12) 0%, var(--surface-0) 60%)',
       padding: '24px',
     }}>
       {/* Background decoration */}
@@ -50,7 +50,7 @@ export default function LoginPage() {
         <div style={{
           position: 'absolute', top: '-20%', left: '-10%',
           width: '600px', height: '600px',
-          background: 'radial-gradient(circle, rgba(192,38,211,0.08) 0%, transparent 70%)',
+          background: 'radial-gradient(circle, rgba(128,128,128,0.08) 0%, transparent 70%)',
           borderRadius: '50%',
         }} />
         <div style={{

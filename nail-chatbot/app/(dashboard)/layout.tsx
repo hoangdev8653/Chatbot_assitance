@@ -15,25 +15,10 @@ export default async function DashboardLayout({
   }
 
   return (
-    <div style={{ display: 'flex', minHeight: '100vh' }}>
+    <div className="dashboard-shell">
       <Sidebar />
-      <main style={{
-        flex: 1,
-        marginLeft: '240px',
-        padding: '40px 48px',
-        minHeight: '100vh',
-        background: 'var(--surface-0)',
-        display: 'flex',
-        flexDirection: 'column',
-      }}>
-        <div style={{
-          maxWidth: '1200px',
-          width: '100%',
-          margin: '0 auto',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '32px'
-        }}>
+      <main className="dashboard-main">
+        <div className="dashboard-content">
           {children}
         </div>
       </main>

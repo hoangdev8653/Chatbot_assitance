@@ -23,7 +23,7 @@ export default async function DashboardPage() {
       <div style={{
         padding: '80px 24px',
         textAlign: 'center',
-        background: 'radial-gradient(circle at 50% 30%, rgba(217, 70, 239, 0.08) 0%, transparent 60%)',
+        background: 'radial-gradient(circle at 50% 30%, rgba(128, 128, 128, 0.08) 0%, transparent 60%)',
         borderRadius: '24px',
         border: '1px solid var(--glass-border)'
       }}>
@@ -113,7 +113,7 @@ export default async function DashboardPage() {
         <div style={{
           position: 'absolute', top: '-50px', right: '-50px',
           width: '200px', height: '200px',
-          background: 'radial-gradient(circle, rgba(217, 70, 239, 0.15) 0%, transparent 70%)',
+          background: 'radial-gradient(circle, rgba(128, 128, 128, 0.12) 0%, transparent 70%)',
           pointerEvents: 'none'
         }} />
         
@@ -308,11 +308,11 @@ export default async function DashboardPage() {
                       </td>
                       <td>
                         <span style={{
-                          background: 'rgba(217, 70, 239, 0.08)',
+                          background: 'var(--surface-2)',
                           color: 'var(--brand-300)',
                           padding: '4px 10px',
                           borderRadius: '8px',
-                          border: '1px solid rgba(217, 70, 239, 0.15)',
+                          border: '1px solid var(--glass-border)',
                           fontSize: '0.85rem',
                           fontWeight: 500
                         }}>{booking.service}</span>
