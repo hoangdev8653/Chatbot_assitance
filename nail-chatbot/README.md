@@ -47,6 +47,9 @@ Trong Supabase Dashboard → SQL Editor, chạy nội dung file:
 
 ```
 supabase/migrations/001_initial_schema.sql
+supabase/migrations/002_fixes_and_improvements.sql
+supabase/migrations/003_salon_knowledge_base.sql
+supabase/migrations/004_booking_safety_and_audit.sql
 ```
 
 ### 4. Tạo tài khoản chủ tiệm
@@ -98,7 +101,7 @@ Dashboard tại: http://localhost:3000
 ### Bước 2: Supabase
 
 - [ ] Tạo project tại [supabase.com](https://supabase.com)
-- [ ] Chạy SQL migration `001_initial_schema.sql`
+- [ ] Chạy lần lượt toàn bộ SQL migration trong `supabase/migrations/`
 - [ ] Lấy **Project URL**, **anon key**, **service_role key**
 - [ ] Tạo user cho chủ tiệm (Authentication → Users)
 

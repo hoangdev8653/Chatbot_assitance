@@ -3,6 +3,21 @@ import { sendTextMessage, sendTypingIndicator, sendButtonMessage } from '@/lib/f
 import type { FBQuickReply, FBButton } from '@/lib/facebook/send'
 import type { Salon, Customer, Conversation, Message, CollectedData, ConversationState } from '@/types/database'
 import { generateAIResponse } from '@/lib/ai/assistant'
+import { validateBookingDateTime } from '@/lib/booking-validator'
+
+// â”€â”€â”€ Rate limiting (in-memory, per PSID) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// FIX W5: Simple sliding-window rate limiter â€” max 10 messages per 60 seconds per user.
+const rateLimitMap = new Map<string, number[]>()
+const RATE_LIMIT_MAX = 10
+const RATE_LIMIT_WINDOW_MS = 60_000
+
+function isRateLimited(psid: string): boolean {
+  const now = Date.now()
+  const timestamps = (rateLimitMap.get(psid) || []).filter(t => now - t < RATE_LIMIT_WINDOW_MS)
+  timestamps.push(now)
+  rateLimitMap.set(psid, timestamps)
+  return timestamps.length > RATE_LIMIT_MAX
+}
 
 /**
  * Main entry point for state machine processing.
@@ -18,7 +33,14 @@ export async function processMessage(params: {
   const { psid, messageText, payload, mid, salon } = params
   const supabase = createServiceClient()
 
-  // ─── 1. Get or create customer ────────────────────────────────────────────
+  // â”€â”€â”€ 0. Rate limiting â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // FIX W5: Block spam before any DB operation
+  if (isRateLimited(psid)) {
+    console.warn(`[StateMachine] Rate limit hit for PSID ${psid} â€” ignoring message.`)
+    return
+  }
+
+  // â”€â”€â”€ 1. Get or create customer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   let customer: Customer
   {
     const { data: existing } = await supabase
@@ -37,7 +59,7 @@ export async function processMessage(params: {
           salon_id: salon.id,
           fb_psid: psid,
           name: 'Khách ẩn danh',
-          avatar_url: null,
+          // FIX W4: removed avatar_url â€” column does not exist in migration schema
         })
         .select()
         .single()
@@ -49,7 +71,7 @@ export async function processMessage(params: {
     }
   }
 
-  // ─── 2. Get or create conversation ────────────────────────────────────────
+  // â”€â”€â”€ 2. Get or create conversation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   let conversation: Conversation
   {
     // Find the most recent non-DONE conversation for this customer+salon
@@ -84,7 +106,7 @@ export async function processMessage(params: {
     }
   }
 
-  // ─── 2.5 Inactivity Check (Session Timeout) ────────────────────────────────
+  // â”€â”€â”€ 2.5 Inactivity Check (Session Timeout) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // If the conversation is inactive for >24 hours, automatically reset to GREETING
   if (conversation.state !== 'DONE') {
     const lastUpdated = new Date(conversation.updated_at)
@@ -109,7 +131,7 @@ export async function processMessage(params: {
     }
   }
 
-  // ─── 3. Log incoming customer message ─────────────────────────────────────
+  // â”€â”€â”€ 3. Log incoming customer message â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // Insert with fb_mid to prevent Facebook Webhook duplicate retries
   const { error: insertErr } = await supabase.from('messages').insert({
     conversation_id: conversation.id,
@@ -126,12 +148,12 @@ export async function processMessage(params: {
     console.error('[StateMachine] Failed to insert customer message:', insertErr)
   }
 
-  // ─── 4. Check bot_paused_until & Auto-Resume ──────────────────────────────
+  // â”€â”€â”€ 4. Check bot_paused_until & Auto-Resume â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   if (conversation.bot_paused_until) {
     const pausedUntil = new Date(conversation.bot_paused_until)
     if (pausedUntil > new Date()) {
       console.log(`[StateMachine] Bot paused for conversation ${conversation.id} until ${conversation.bot_paused_until}`)
-      return // Bot is paused — do not reply
+      return // Bot is paused â€” do not reply
     } else {
       // Pause has expired! Auto-resume the bot by resetting NEEDS_HUMAN state
       if (conversation.state === 'NEEDS_HUMAN' || conversation.needs_human) {
@@ -162,33 +184,38 @@ export async function processMessage(params: {
   // Note: We removed the check that exits early if state === 'NEEDS_HUMAN'
   // so the bot continues to answer in-scope questions unless manually paused.
 
-  // ─── 4.5. Parse incoming button payload if present ────────────────────────
+  // â”€â”€â”€ 4.5. Parse incoming button payload if present â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const payloadData: Partial<CollectedData> = {}
   if (payload) {
     if (payload.startsWith('PAYLOAD_CLIENT_CONFIRM_')) {
       const bookingId = payload.replace('PAYLOAD_CLIENT_CONFIRM_', '')
       
-      // Update booking status in database to confirmed
-      await supabase
+      // A postback payload must only be able to confirm the sender's current
+      // booking. Do not trust the opaque booking id by itself.
+      const { data: bookingDetail } = await supabase
         .from('bookings')
         .update({ status: 'confirmed' })
         .eq('id', bookingId)
-
-      // Retrieve booking details to format success response message
-      const { data: bookingDetail } = await supabase
-        .from('bookings')
+        .eq('conversation_id', conversation.id)
+        .eq('customer_id', customer.id)
+        .eq('salon_id', salon.id)
         .select('*, customers(name)')
-        .eq('id', bookingId)
         .single()
 
-      if (bookingDetail) {
-        const customerName = (bookingDetail.customers as any)?.name || 'chị/anh'
+      if (!bookingDetail) {
+        console.warn(`[StateMachine] Rejected booking confirmation for ${bookingId}`)
+        return
+      }
+
+      {
+        const customerRel = bookingDetail.customers as unknown as { name?: string | null } | null
+        const customerName = customerRel?.name || 'chị/anh'
         const formattedDate = new Date(bookingDetail.requested_date + 'T00:00:00').toLocaleDateString('vi-VN', {
           day: '2-digit',
           month: '2-digit',
           year: 'numeric'
         })
-        const confirmMsg = `Dạ tiệm nail Thể Thao - H7 xin thông báo: Lịch hẹn dịch vụ ${bookingDetail.service} của chị/anh ${customerName} vào lúc ${bookingDetail.requested_time} ngày ${formattedDate} đã được xác nhận thành công rồi ạ! Hẹn gặp chị/anh tại tiệm nhé! 🥰`
+        const confirmMsg = `Dạ ${salon.name} xin thông báo: Lịch hẹn dịch vụ ${bookingDetail.service} của chị/anh ${customerName} vào lúc ${bookingDetail.requested_time} ngày ${formattedDate} đã được xác nhận thành công rồi ạ! Hẹn gặp chị/anh tại tiệm nhé! 🥰`
 
         await sendTextMessage(psid, confirmMsg, conversation.id)
       }
@@ -236,6 +263,32 @@ export async function processMessage(params: {
       // Restart booking
       conversation.collected_data = {}
       conversation.state = 'GREETING'
+    } else if (payload === 'PAYLOAD_SERVICES') {
+      // Reply with the configured service list.
+      const servicesText = salon.services && salon.services.length > 0
+        ? salon.services.map(s => `💅 ${s.name}: ${s.price.toLocaleString('vi-VN')}đ`).join('\n')
+        : 'Tiệm chưa cập nhật bảng giá. Vui lòng nhắn tin để hỏi thêm nhé ạ!'
+      await sendTypingIndicator(psid)
+      await new Promise((r) => setTimeout(r, 600))
+      await sendTextMessage(
+        psid,
+        `🌸 Bảng giá dịch vụ của ${salon.name}:\n\n${servicesText}\n\nChị/anh muốn đặt lịch dịch vụ nào không ạ?`,
+        conversation.id
+      )
+      return
+    } else if (payload === 'PAYLOAD_ADDRESS') {
+      // Reply with the salon information configured by the owner.
+      const addressInfo = salon.knowledge_base
+        ? salon.knowledge_base.substring(0, 500)
+        : `Chị/anh vui lòng nhắn tin để hỏi địa chỉ tiệm ${salon.name} nhé ạ. Nhân viên sẽ gửi thông tin ngay!`
+      await sendTypingIndicator(psid)
+      await new Promise((r) => setTimeout(r, 600))
+      await sendTextMessage(
+        psid,
+        `📍 Thông tin tiệm ${salon.name}:\n\n${addressInfo}`,
+        conversation.id
+      )
+      return
     }
   }
 
@@ -244,14 +297,14 @@ export async function processMessage(params: {
     ...payloadData
   }
 
-  // ─── 6. Fetch conversation history ────────────────────────────────────────
+  // â”€â”€â”€ 6. Fetch conversation history â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const { data: historyData } = await supabase
     .from('messages')
     .select('*')
     .eq('conversation_id', conversation.id)
     .order('created_at', { ascending: true })
 
-  // ─── 7. Generate AI Response using Prompt & Knowledge Base ────────────────
+  // â”€â”€â”€ 7. Generate AI Response using Prompt & Knowledge Base â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const aiResult = await generateAIResponse({
     salon,
     history: (historyData || []) as Message[],
@@ -259,7 +312,7 @@ export async function processMessage(params: {
     collectedData: activeCollectedData,
   })
 
-  // ─── 8. Update conversation state & collected data ───────────────────────
+  // â”€â”€â”€ 8. Update conversation state & collected data â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const updatedData = {
     ...activeCollectedData,
     ...(aiResult.booking_data || {}),
@@ -267,26 +320,64 @@ export async function processMessage(params: {
 
   let nextState: ConversationState = conversation.state
   let needsHuman = conversation.needs_human
-  let botPausedUntil = conversation.bot_paused_until
+  const botPausedUntil = conversation.bot_paused_until
 
   const hasPhone = !!updatedData.phone
   const isBookingComplete = hasPhone && updatedData.service && updatedData.date && updatedData.time
 
   if (isBookingComplete) {
-    // 1. Create or retrieve the pending booking record
-    let bookingId = ''
-    const { data: existingBooking } = await supabase
-      .from('bookings')
-      .select('id')
-      .eq('conversation_id', conversation.id)
-      .single()
+    // FIX C2 & C3: Validate date and time before creating booking
+    const validation = validateBookingDateTime(salon, updatedData.date!, updatedData.time!)
+    if (!validation.valid) {
+      // Clear invalid date/time from collected data so bot re-asks
+      updatedData.date = undefined
+      updatedData.time = undefined
+      await supabase
+        .from('conversations')
+        .update({ collected_data: updatedData, state: 'ASK_DATE' })
+        .eq('id', conversation.id)
+      await sendTypingIndicator(psid)
+      await new Promise((r) => setTimeout(r, 600))
+      await sendTextMessage(psid, `Dạ, ${validation.reason} Chị/anh vui lòng chọn lại nhé! 🙏`, conversation.id)
+      return
+    }
 
-    if (existingBooking) {
-      bookingId = existingBooking.id
-    } else {
-      const { data: createdBooking, error: bookingErr } = await supabase
+    // A named staff member cannot accept two active bookings in one slot.
+    // The database unique index in migration 004 remains the race-safe guard.
+    if (updatedData.staff) {
+      const { data: existingStaffBooking } = await supabase
         .from('bookings')
-        .insert({
+        .select('id')
+        .eq('salon_id', salon.id)
+        .eq('requested_date', updatedData.date!)
+        .eq('requested_time', updatedData.time!)
+        .eq('preferred_staff', updatedData.staff)
+        .in('status', ['pending', 'confirmed'])
+        .neq('conversation_id', conversation.id)
+        .maybeSingle()
+
+      if (existingStaffBooking) {
+        updatedData.time = undefined
+        await supabase
+          .from('conversations')
+          .update({ collected_data: updatedData, state: 'ASK_TIME' })
+          .eq('id', conversation.id)
+        await sendTextMessage(
+          psid,
+          `Dạ, thợ ${updatedData.staff} đã có lịch vào khung giờ đó. Chị/anh vui lòng chọn giờ khác nhé!`,
+          conversation.id
+        )
+        return
+      }
+    }
+
+    // Use upsert to prevent duplicate bookings on Facebook webhook retries.
+    // conversation_id is unique per booking â€” only one booking per conversation flow
+    let bookingId = ''
+    const { data: upsertedBooking, error: bookingErr } = await supabase
+      .from('bookings')
+      .upsert(
+        {
           conversation_id: conversation.id,
           customer_id: customer.id,
           salon_id: salon.id,
@@ -295,17 +386,25 @@ export async function processMessage(params: {
           requested_time: updatedData.time!,
           preferred_staff: updatedData.staff || null,
           status: 'pending',
-        })
-        .select()
-        .single()
-      if (createdBooking) {
-        bookingId = createdBooking.id
-      } else {
-        console.error('[StateMachine] Failed to insert pending booking:', bookingErr)
-      }
+        },
+        { onConflict: 'conversation_id', ignoreDuplicates: false }
+      )
+      .select('id')
+      .single()
+
+    if (upsertedBooking) {
+      bookingId = upsertedBooking.id
+    } else {
+      console.error('[StateMachine] Failed to upsert pending booking:', bookingErr)
+      await sendTextMessage(
+        psid,
+        'Dạ, khung giờ này vừa có khách khác đặt. Chị/anh vui lòng chọn giờ khác nhé!',
+        conversation.id
+      )
+      return
     }
 
-    // 2. Format the date into Vietnamese (e.g. "Thứ Bảy, 18/07/2026")
+    // 2. Format the date into Vietnamese (e.g. "Thá»© Báº£y, 18/07/2026")
     let formattedDate = updatedData.date!
     try {
       const bookingDate = new Date(updatedData.date! + 'T00:00:00')
@@ -319,7 +418,7 @@ export async function processMessage(params: {
       console.error('[StateMachine] Date formatting error:', err)
     }
 
-    const customerName = updatedData.name ? capitalizeName(updatedData.name) : (customer.name || 'chị/anh')
+    const customerName = updatedData.name ? capitalizeName(updatedData.name) : (customer.name || 'chá»‹/anh')
 
     // 3. Construct summary text with newlines for readability (each item on a separate line)
     const summaryText = `Dạ, em xin tóm tắt lại lịch hẹn của chị/anh ${customerName}:
@@ -399,7 +498,7 @@ Chị/anh vui lòng kiểm tra lại thông tin và bấm nút bên dưới đ�
     })
     .eq('id', conversation.id)
 
-  // ─── 9. Update customer info if contact data updated ──────────────────────
+  // â”€â”€â”€ 9. Update customer info if contact data updated â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   if (updatedData.name || updatedData.phone) {
     const capitalizedName = updatedData.name ? capitalizeName(updatedData.name) : null
     await supabase
@@ -411,7 +510,7 @@ Chị/anh vui lòng kiểm tra lại thông tin và bấm nút bên dưới đ�
       .eq('id', customer.id)
   }
 
-  // ─── 10. Generate quick replies based on next state ──────────────────────
+  // â”€â”€â”€ 10. Generate quick replies based on next state â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const quickReplies: FBQuickReply[] = []
   
   if (nextState === 'GREETING') {
@@ -468,18 +567,16 @@ Chị/anh vui lòng kiểm tra lại thông tin và bấm nút bên dưới đ�
     )
   }
 
-  // ─── 11. Send reply ───────────────────────────────────────────────────────
+  // â”€â”€â”€ 11. Send reply â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   await sendTypingIndicator(psid)
   // Small delay for typing indicator to show
   await new Promise((r) => setTimeout(r, 800))
 
+  // FIX W3: Use proper quick_replies (not button template) for navigation choices.
+  // Button template is only for confirm/cancel at booking summary.
+  // Quick replies render better on mobile and disappear after tap.
   if (quickReplies.length > 0) {
-    const fbButtons: FBButton[] = quickReplies.map((qr) => ({
-      type: 'postback',
-      title: qr.title,
-      payload: qr.payload,
-    }))
-    await sendButtonMessage(psid, aiResult.reply, fbButtons, conversation.id)
+    await sendTextMessage(psid, aiResult.reply, conversation.id, quickReplies)
   } else {
     await sendTextMessage(psid, aiResult.reply, conversation.id)
   }
