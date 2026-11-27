@@ -2,11 +2,22 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { sendTextMessage } from '@/lib/facebook/send'
 import { format } from 'date-fns'
+import { writeAuditLog } from '@/lib/audit'
+import { isSameOriginRequest } from '@/lib/security/same-origin'
+
+interface BookingCustomer {
+  fb_psid: string | null
+  name: string | null
+}
 
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  if (!isSameOriginRequest(request)) {
+    return NextResponse.json({ error: 'Invalid request origin' }, { status: 403 })
+  }
+
   const { id } = await params
   const supabase = await createClient()
 
@@ -28,7 +39,7 @@ export async function POST(
 
   const { data: salon } = await supabase
     .from('salons')
-    .select('id')
+    .select('id, name')
     .eq('id', bookingDetail.salon_id)
     .eq('owner_id', user.id)
     .single()
@@ -47,6 +58,14 @@ export async function POST(
     return NextResponse.json({ error: bookingErr.message }, { status: 500 })
   }
 
+  await writeAuditLog({
+    salonId: salon.id,
+    actorId: user.id,
+    action: 'booking.confirmed',
+    entityType: 'booking',
+    entityId: id,
+  })
+
   // Update conversation state to DONE and turn off needs_human cờ
   if (bookingDetail.conversation_id) {
     await supabase
@@ -60,11 +79,12 @@ export async function POST(
   }
 
   // Send Facebook confirmation notification to customer
-  const fbPsid = (bookingDetail.customers as any)?.fb_psid
+  const customer = bookingDetail.customers as unknown as BookingCustomer | null
+  const fbPsid = customer?.fb_psid
   if (fbPsid) {
-    const customerName = (bookingDetail.customers as any)?.name || 'chị/anh'
+    const customerName = customer.name || 'chị/anh'
     const formattedDate = format(new Date(bookingDetail.requested_date + 'T00:00:00'), 'dd/MM/yyyy')
-    const confirmMsg = `Dạ tiệm nail Thể Thao - H7 xin thông báo: Lịch hẹn dịch vụ ${bookingDetail.service} của chị/anh ${customerName} vào lúc ${bookingDetail.requested_time} ngày ${formattedDate} đã được xác nhận thành công rồi ạ! Hẹn gặp chị/anh tại tiệm nhé! 🥰`
+    const confirmMsg = `Dạ ${salon.name} xin thông báo: Lịch hẹn dịch vụ ${bookingDetail.service} của chị/anh ${customerName} vào lúc ${bookingDetail.requested_time} ngày ${formattedDate} đã được xác nhận thành công rồi ạ! Hẹn gặp chị/anh tại tiệm nhé! 🥰`
 
     try {
       await sendTextMessage(fbPsid, confirmMsg, bookingDetail.conversation_id)
@@ -74,6 +94,5 @@ export async function POST(
   }
 
   // Redirect back to the conversation page
-  const referer = request.headers.get('referer') || '/bookings'
-  return NextResponse.redirect(referer, { status: 303 })
+  return NextResponse.redirect(new URL('/bookings', request.url), { status: 303 })
 }

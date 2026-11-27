@@ -1,10 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { writeAuditLog } from '@/lib/audit'
+import { isSameOriginRequest } from '@/lib/security/same-origin'
 
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  if (!isSameOriginRequest(request)) {
+    return NextResponse.json({ error: 'Invalid request origin' }, { status: 403 })
+  }
+
   const { id } = await params
   const supabase = await createClient()
 
@@ -49,7 +55,14 @@ export async function POST(
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
 
+  await writeAuditLog({
+    salonId: salon.id,
+    actorId: user.id,
+    action: 'conversation.resumed',
+    entityType: 'conversation',
+    entityId: id,
+  })
+
   // Redirect back to the conversation page
-  const referer = request.headers.get('referer') || `/conversations/${id}`
-  return NextResponse.redirect(referer, { status: 303 })
+  return NextResponse.redirect(new URL(`/conversations/${id}`, request.url), { status: 303 })
 }
