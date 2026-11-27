@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { format } from 'date-fns'
 import { vi } from 'date-fns/locale'
-import type { Message, Booking, Customer } from '@/types/database'
+import type { Message, Customer } from '@/types/database'
 
 export const dynamic = 'force-dynamic'
 

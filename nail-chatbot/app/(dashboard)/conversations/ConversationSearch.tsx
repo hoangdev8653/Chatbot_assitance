@@ -15,11 +15,6 @@ export default function ConversationSearch({ initialQuery, filter }: Props) {
   const [isPending, startTransition] = useTransition()
   const timerRef = useRef<NodeJS.Timeout | null>(null)
 
-  // Synchronize state with searchParams when the page re-renders
-  useEffect(() => {
-    setQuery(initialQuery)
-  }, [initialQuery])
-
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value
     setQuery(val)

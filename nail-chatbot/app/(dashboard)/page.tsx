@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { format, parseISO } from 'date-fns'
 import { vi } from 'date-fns/locale'
 import type { BookingWithCustomer, ConversationWithCustomer } from '@/types/database'
+import DashboardRefresh from '@/components/DashboardRefresh'
 
 export const dynamic = 'force-dynamic'
 
@@ -90,6 +91,8 @@ export default async function DashboardPage() {
 
   return (
     <div className="animate-fade-in-up" style={{ display: 'flex', flexDirection: 'column', gap: '32px' }}>
+      {/* Auto-refresh every 30 seconds so new bookings show up without F5 */}
+      <DashboardRefresh intervalSeconds={30} />
       
       {/* Header Banner */}
       <div style={{

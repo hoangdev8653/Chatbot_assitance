@@ -86,7 +86,7 @@ export default async function ConversationsPage({ searchParams }: Props) {
           </Link>
         ))}
 
-        <ConversationSearch initialQuery={query} filter={filter} />
+        <ConversationSearch key={`${filter}:${query}`} initialQuery={query} filter={filter} />
       </div>
 
       {/* List */}

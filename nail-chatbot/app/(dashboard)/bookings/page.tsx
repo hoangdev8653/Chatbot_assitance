@@ -1,6 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
 import { format, parseISO } from 'date-fns'
-import { vi } from 'date-fns/locale'
 import Link from 'next/link'
 import type { BookingWithCustomer } from '@/types/database'
 
